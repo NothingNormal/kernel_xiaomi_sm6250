@@ -98,6 +98,7 @@
 					qcom,exit-latency-us = <901>;
 					qcom,min-residency-us = <1774>;
 					qcom,is-reset;
+					local-timer-stop;
 					qcom,use-broadcast-timer;
 				};
 
@@ -109,6 +110,7 @@
 					qcom,exit-latency-us = <915>;
 					qcom,min-residency-us = <4001>;
 					qcom,is-reset;
+					local-timer-stop;
 					qcom,use-broadcast-timer;
 				};
 			};
@@ -140,6 +142,7 @@
 					qcom,exit-latency-us = <1244>;
 					qcom,min-residency-us = <2207>;
 					qcom,is-reset;
+					local-timer-stop;
 					qcom,use-broadcast-timer;
 				};
 
@@ -151,6 +154,7 @@
 					qcom,exit-latency-us = <1854>;
 					qcom,min-residency-us = <5555>;
 					qcom,is-reset;
+					local-timer-stop;
 					qcom,use-broadcast-timer;
 				};
 			};

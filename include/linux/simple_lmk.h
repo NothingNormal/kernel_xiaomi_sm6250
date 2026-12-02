@@ -5,11 +5,18 @@
 #ifndef _SIMPLE_LMK_H_
 #define _SIMPLE_LMK_H_
 
+#include <linux/types.h>
+
 struct mm_struct;
 
 #ifdef CONFIG_ANDROID_SIMPLE_LMK
+bool simple_lmk_reclaim(void);
 void simple_lmk_mm_freed(struct mm_struct *mm);
 #else
+static inline bool simple_lmk_reclaim(void)
+{
+	return false;
+}
 static inline void simple_lmk_mm_freed(struct mm_struct *mm)
 {
 }

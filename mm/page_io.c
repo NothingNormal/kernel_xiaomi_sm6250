@@ -11,6 +11,7 @@
  *  Always use brw_page, life becomes simpler. 12 May 1998 Eric Biederman
  */
 
+#include <linux/kfifo.h>
 #include <linux/mm.h>
 #include <linux/kernel_stat.h>
 #include <linux/gfp.h>
@@ -197,6 +198,7 @@ bad_bmap:
  */
 /* kcompressd-unofficial v0.5, adapted to the 4.14 page/frontswap API. */
 int vm_kcompressd = 24;
+static STRUCT_KFIFO(struct page *, KCOMPRESS_FIFO_SIZE) kcompress_fifo[MAX_NUMNODES];
 
 static int swap_writepage_sync(struct page *page, struct writeback_control *wbc)
 {
@@ -225,6 +227,7 @@ static void kcompressd_swapout(struct page *page)
 static bool kcompressd_store(struct page *page)
 {
 	pg_data_t *pgdat = page_pgdat(page);
+	typeof(kcompress_fifo[0]) *fifo = &kcompress_fifo[pgdat->node_id];
 	struct page *head = NULL;
 	unsigned long flags;
 	unsigned int limit = READ_ONCE(vm_kcompressd);
@@ -239,11 +242,11 @@ static bool kcompressd_store(struct page *page)
 
 	spin_lock_irqsave(&pgdat->kcompress_fifo_lock, flags);
 	if (pgdat->kcompressd) {
-		if (kfifo_len(&pgdat->kcompress_fifo) >= limit)
-			kfifo_get(&pgdat->kcompress_fifo, &head);
+		if (kfifo_len(fifo) >= limit)
+			kfifo_get(fifo, &head);
 		get_page(page);
 		got_ref = true;
-		queued = kfifo_put(&pgdat->kcompress_fifo, page);
+		queued = kfifo_put(fifo, page);
 	}
 	spin_unlock_irqrestore(&pgdat->kcompress_fifo_lock, flags);
 
@@ -261,18 +264,19 @@ static bool kcompressd_store(struct page *page)
 static int kcompressd_thread(void *data)
 {
 	pg_data_t *pgdat = data;
+	typeof(kcompress_fifo[0]) *fifo = &kcompress_fifo[pgdat->node_id];
 	struct page *page;
 
 	current->flags |= PF_MEMALLOC;
 	for (;;) {
 		wait_event_interruptible(pgdat->kcompressd_wait,
-			kthread_should_stop() || !kfifo_is_empty(&pgdat->kcompress_fifo));
+			kthread_should_stop() || !kfifo_is_empty(fifo));
 		while (1) {
 			unsigned long flags;
 			bool have_page;
 
 			spin_lock_irqsave(&pgdat->kcompress_fifo_lock, flags);
-			have_page = kfifo_get(&pgdat->kcompress_fifo, &page);
+			have_page = kfifo_get(fifo, &page);
 			spin_unlock_irqrestore(&pgdat->kcompress_fifo_lock, flags);
 			if (!have_page)
 				break;
@@ -291,6 +295,7 @@ void kcompressd_start(pg_data_t *pgdat)
 	struct task_struct *task;
 	unsigned long flags;
 
+	INIT_KFIFO(kcompress_fifo[pgdat->node_id]);
 	task = kthread_run(kcompressd_thread, pgdat, "kcompressd%d", pgdat->node_id);
 	if (IS_ERR(task)) {
 		pr_warn("kcompressd%d: failed to start (%ld)\n",

@@ -681,6 +681,10 @@ EXPORT_SYMBOL_GPL(cpuidle_register);
 static int cpuidle_latency_notify(struct notifier_block *b,
 		unsigned long l, void *v)
 {
+	int cpu;
+
+	for_each_cpu_and(cpu, (const struct cpumask *)v, cpu_online_mask)
+		wake_up_if_idle(cpu);
 	return NOTIFY_OK;
 }
 

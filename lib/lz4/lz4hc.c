@@ -41,6 +41,7 @@
 /*===    Dependency    ===*/
 #define LZ4_HC_STATIC_LINKING_ONLY
 #include "lz4hc.h"
+#include <linux/slab.h>
 
 
 /*! HEAPMODE :
@@ -2184,19 +2185,18 @@ static int LZ4HC_compress_optimal ( LZ4HC_CCtx_internal* ctx,
                     nbSearches, nbSearchesSeq, targetLength, limit, dict, favorDecSpeed, opt);
     }
   { /* plain state */
-#if defined(LZ4HC_HEAPMODE) && LZ4HC_HEAPMODE==1
-    LZ4HC_optimal_t* const opt = (LZ4HC_optimal_t*)ALLOC(sizeof(LZ4HC_optimal_t) * (LZ4_OPT_NUM + TRAILING_LITERALS));
+    LZ4HC_optimal_t *opt;
     int result;
-    if (opt == NULL) return 0;
+
+    opt = kmalloc_array(LZ4_OPT_NUM + TRAILING_LITERALS, sizeof(*opt),
+                        GFP_NOWAIT | __GFP_NOWARN);
+    if (!opt)
+        return LZ4HC_compress_hashChain(ctx, source, dst, srcSizePtr, dstCapacity,
+                                        LZ4HC_getCLevelParams(9).nbSearches, limit, dict);
     result = LZ4HC_compress_optimal_internal(ctx, source, dst, srcSizePtr, dstCapacity,
                     nbSearches, nbSearchesSeq, targetLength, limit, dict, favorDecSpeed, opt);
-    FREEMEM(opt);
+    kfree(opt);
     return result;
-#else
-    LZ4HC_optimal_t opt[LZ4_OPT_NUM + TRAILING_LITERALS];   /* ~64 KB, which can be a bit large for some stacks... */
-    return LZ4HC_compress_optimal_internal(ctx, source, dst, srcSizePtr, dstCapacity,
-                    nbSearches, nbSearchesSeq, targetLength, limit, dict, favorDecSpeed, opt);
-#endif
   }
 }
 

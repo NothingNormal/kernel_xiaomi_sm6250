@@ -35,20 +35,23 @@ struct cass_cpu_cand {
 };
 
 static __always_inline
-unsigned long cass_cpu_util(int cpu, int this_cpu, bool sync)
+unsigned long cass_cpu_util(int cpu, int this_cpu, bool sync, struct task_struct *p)
 {
 	struct cfs_rq *cfs_rq = &cpu_rq(cpu)->cfs;
 	unsigned long util = READ_ONCE(cfs_rq->avg.util_avg);
+	unsigned long est = READ_ONCE(cfs_rq->avg.util_est.enqueued);
 
-	/* Deduct @current's util from this CPU if this is a sync wake */
-	if (sync && cpu == this_cpu)
+	if (cpu == task_cpu(p) && READ_ONCE(p->se.avg.last_update_time)) {
+		sub_positive(&util, task_util(p));
+		if (task_on_rq_queued(p) || p == current)
+			sub_positive(&est, _task_util_est(p) | UTIL_AVG_UNCHANGED);
+	}
+	if (sync && cpu == this_cpu && current != p &&
+	    current->sched_class == &fair_sched_class) {
 		sub_positive(&util, task_util(current));
-
-	if (sched_feat(UTIL_EST))
-		util = max_t(unsigned long, util,
-			     READ_ONCE(cfs_rq->avg.util_est.enqueued));
-
-	return util;
+		sub_positive(&est, _task_util_est(current) | UTIL_AVG_UNCHANGED);
+	}
+	return sched_feat(UTIL_EST) ? max(util, est) : util;
 }
 
 /*
@@ -191,15 +194,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync,
 			curr->exit_lat = 0;
 		}
 
-		/* Get this CPU's utilization, possibly without @current */
-		curr->raw_util = cass_cpu_util(cpu, this_cpu, sync);
-
-		/*
-		 * Add @p's utilization to this CPU if it's not @p's CPU, to
-		 * find what this CPU's utilization would look like with @p.
-		 */
-		if (cpu != task_cpu(p))
-			curr->raw_util += p_util;
+		curr->raw_util = cass_cpu_util(cpu, this_cpu, sync, p) + p_util;
 
 		/*
 		 * Get the current and max capacity of this CPU.

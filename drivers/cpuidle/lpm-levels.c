@@ -464,11 +464,6 @@ static bool psci_enter_sleep(struct lpm_cpu *cpu, int idx, bool from_idle)
 		return 1;
 	}
 
-	if (from_idle && cpu->levels[idx].use_bc_timer) {
-		if (tick_broadcast_enter())
-			return success;
-	}
-
 	state_id = get_cluster_id(cpu->parent, &affinity_level, from_idle);
 	power_state = PSCI_POWER_STATE(cpu->levels[idx].is_reset);
 	affinity_level = PSCI_AFFINITY_LEVEL(affinity_level);
@@ -476,32 +471,55 @@ static bool psci_enter_sleep(struct lpm_cpu *cpu, int idx, bool from_idle)
 
 	success = !arm_cpuidle_suspend(state_id);
 
-	if (from_idle && cpu->levels[idx].use_bc_timer)
-		tick_broadcast_exit();
-
 	return success;
 }
 
 static int lpm_cpuidle_select(struct cpuidle_driver *drv,
 		struct cpuidle_device *dev, bool *stop_tick)
 {
+	int idx = 0;
 #ifdef CONFIG_NO_HZ_COMMON
+	int i, latency = cpuidle_governor_latency_req(dev->cpu);
 	ktime_t delta_next;
 	s64 duration_ns = tick_nohz_get_sleep_length(&delta_next);
 
-	if (duration_ns <= TICK_NSEC)
+	for (i = 1; i < drv->state_count; i++) {
+		struct cpuidle_state *state = &drv->states[i];
+
+		if (!state->disabled && !dev->states_usage[i].disable &&
+		    state->exit_latency <= latency &&
+		    state->target_residency <= ktime_to_us(duration_ns) &&
+		    lpm_cpu_mode_allow(dev->cpu, i, true))
+			idx = i;
+	}
+	if (!idx || duration_ns <= TICK_NSEC)
 		*stop_tick = false;
 #endif
 
-	return 0;
+	return idx;
 }
 
 static int lpm_cpuidle_enter(struct cpuidle_device *dev,
 		struct cpuidle_driver *drv, int idx)
 {
-	wfi();
+	struct lpm_cpu *cpu = per_cpu(cpu_lpm, dev->cpu);
+	const struct cpumask *mask = get_cpu_mask(dev->cpu);
+	bool success;
 
-	return idx;
+	if (!idx) {
+		cpu_do_idle();
+		return 0;
+	}
+	if (!lpm_cpu_mode_allow(dev->cpu, idx, true))
+		return -EBUSY;
+	if (cpu->levels[idx].is_reset && cpu_pm_enter())
+		return -EBUSY;
+
+	cluster_prepare(cpu->parent, mask, idx, true, ktime_get_ns());
+	success = !need_resched() && psci_enter_sleep(cpu, idx, true);
+	cluster_unprepare(cpu->parent, mask, idx, true, ktime_get_ns(), success);
+	cpu_unprepare(cpu, idx, true);
+	return success ? idx : -EBUSY;
 }
 
 static void lpm_cpuidle_s2idle(struct cpuidle_device *dev,
@@ -611,7 +629,7 @@ static int cluster_cpuidle_register(struct lpm_cluster *cl)
 			snprintf(st->desc, CPUIDLE_DESC_LEN, "%s",
 					cpu_level->name);
 
-			if (cpu_level->pwr.local_timer_stop)
+			if (cpu_level->pwr.local_timer_stop || cpu_level->use_bc_timer)
 				st->flags |= CPUIDLE_FLAG_TIMER_STOP;
 			st->exit_latency = cpu_level->pwr.exit_latency;
 			st->target_residency = cpu_level->pwr.min_residency;

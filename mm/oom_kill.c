@@ -18,6 +18,7 @@
  */
 
 #include <linux/oom.h>
+#include <linux/simple_lmk.h>
 #include <linux/mm.h>
 #include <linux/err.h>
 #include <linux/gfp.h>
@@ -1003,12 +1004,11 @@ bool out_of_memory(struct oom_control *oc)
 	unsigned long freed = 0;
 	enum oom_constraint constraint = CONSTRAINT_NONE;
 
-	/* Return true since Simple LMK automatically kills in the background */
-	if (IS_ENABLED(CONFIG_ANDROID_SIMPLE_LMK))
-		return true;
-
 	if (oom_killer_disabled)
 		return false;
+
+	if (!is_memcg_oom(oc) && !is_sysrq_oom(oc) && simple_lmk_reclaim())
+		return true;
 
 	if (try_online_one_block(numa_node_id())) {
 		/* Got some memory back */

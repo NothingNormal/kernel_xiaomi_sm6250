@@ -6375,7 +6375,6 @@ static void __paginginit free_area_init_core(struct pglist_data *pgdat)
 #ifdef CONFIG_SWAP
 	init_waitqueue_head(&pgdat->kcompressd_wait);
 	spin_lock_init(&pgdat->kcompress_fifo_lock);
-	INIT_KFIFO(pgdat->kcompress_fifo);
 #endif
 	init_waitqueue_head(&pgdat->pfmemalloc_wait);
 #ifdef CONFIG_COMPACTION
