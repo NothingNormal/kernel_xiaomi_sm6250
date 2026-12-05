@@ -4638,10 +4638,13 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 		if (stat.nr_immediate && current_may_throttle())
 			congestion_wait(BLK_RW_ASYNC, HZ / 10);
 	}
-	if (!sc->hibernation_mode && !current_is_kswapd() && current_may_throttle())
-		wait_iff_congested(pgdat, BLK_RW_ASYNC, HZ / 10);
-
 	sc->nr_reclaimed += reclaimed;
+
+	/* A satisfied direct reclaimer can retry its allocation immediately. */
+	if (!sc->hibernation_mode && !current_is_kswapd() &&
+	    (!sc->nr_to_reclaim || sc->nr_reclaimed < sc->nr_to_reclaim) &&
+	    current_may_throttle())
+		wait_iff_congested(pgdat, BLK_RW_ASYNC, HZ / 10);
 
 	return scanned;
 }
